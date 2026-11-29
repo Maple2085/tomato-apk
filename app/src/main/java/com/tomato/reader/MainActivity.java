@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile boolean pageLoaded = false;
     private volatile boolean stopped = false;
+    private volatile boolean retryInProgress = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -85,8 +86,12 @@ public class MainActivity extends Activity {
 
     private void waitForServer(final int attempt) {
         if (pageLoaded || stopped) return;
-        if (attempt > 80) {
-            Toast.makeText(this, "服务还没起来，稍等一下或重开一次", Toast.LENGTH_LONG).show();
+        if (attempt == 0) {
+            Toast.makeText(this, "正在启动本地服务…", Toast.LENGTH_SHORT).show();
+        }
+        if (attempt > 100) {
+            Toast.makeText(this, "服务启动超时，请重试或检查存储空间", Toast.LENGTH_LONG).show();
+            retryInProgress = false;
             return;
         }
         new Thread(() -> {
@@ -106,7 +111,7 @@ public class MainActivity extends Activity {
                     pageLoaded = true;
                     web.loadUrl(HOME_URL);
                 } else if (!ok) {
-                    handler.postDelayed(() -> waitForServer(attempt + 1), 600);
+                    handler.postDelayed(() -> waitForServer(attempt + 1), 500);
                 }
             });
         }).start();
@@ -144,8 +149,16 @@ public class MainActivity extends Activity {
         }
         if (item.getItemId() == MENU_STOP) {
             stopped = true;
-            stopService(new Intent(this, TomatoService.class));
-            finish();
+            item.setEnabled(false);
+            invalidateOptionsMenu();
+            new Thread(() -> {
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException ignored) {
+                }
+                stopService(new Intent(MainActivity.this, TomatoService.class));
+                handler.post(MainActivity.this::finish);
+            }).start();
             return true;
         }
         return super.onOptionsItemSelected(item);

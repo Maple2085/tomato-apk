@@ -22,7 +22,7 @@ jobs:
 
       - name: Fetch Android arm64 binary
         run: |
-          VERSION=2.4.16
+          VERSION=2.5.0
           mkdir -p app/src/main/assets
           curl -fL --retry 3 --retry-delay 2 -o app/src/main/assets/tnd \
             "https://github.com/zhongbai2333/Tomato-Novel-Downloader/releases/download/v${VERSION}/TomatoNovelDownloader-Android_arm64-v${VERSION}"

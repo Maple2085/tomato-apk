@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
@@ -23,8 +24,10 @@ public class TomatoService extends Service {
     private static final int NOTIF_ID = 1001;
     static final String ACTION_STOP = "com.tomato.reader.action.STOP";
     private static final int PORT = 18423;
+    private static final String PREFS_FILE = "tnd";
 
     private volatile Process proc;
+    private final Object launchLock = new Object();
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -34,61 +37,77 @@ public class TomatoService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            shutdown();
+            synchronized (launchLock) {
+                shutdown();
+            }
             return START_NOT_STICKY;
         }
         startForeground(NOTIF_ID, buildNotification("正在启动…"));
-        if (proc == null) {
-            new Thread(this::launchBinary, "tnd-launch").start();
+        synchronized (launchLock) {
+            if (proc == null) {
+                new Thread(this::launchBinary, "tnd-launch").start();
+            }
         }
         return START_STICKY;
     }
 
     private void launchBinary() {
-        try {
-            File bin = new File(getFilesDir(), "tnd");
-            if (!bin.exists() || bin.length() < 1024) {
-                copyAsset("tnd", bin);
-            }
-            bin.setExecutable(true, false);
-            if (!bin.canExecute()) {
-                Log.w(TAG, "file not executable: " + bin);
-            }
+        synchronized (launchLock) {
+            try {
+                // 检查 APK 版本和已提取的内核版本是否匹配
+                int currentAppVersion = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+                SharedPreferences prefs = getSharedPreferences(PREFS_FILE, MODE_PRIVATE);
+                int lastExtractedApp = prefs.getInt("extracted_app_version", -1);
 
-            File data = new File(getFilesDir(), "data");
-            if (!data.exists()) {
-                data.mkdirs();
-            }
-            File cfg = new File(data, "config.yml");
-            if (!cfg.exists()) {
-                copyAsset("config.yml", cfg);
-            }
-            normalizeSavePath(cfg);
+                File bin = new File(getFilesDir(), "tnd");
 
-            ProcessBuilder pb = new ProcessBuilder(
-                    bin.getAbsolutePath(), "--server", "--data-dir", data.getAbsolutePath());
-            pb.directory(getFilesDir());
-            pb.redirectErrorStream(true);
-            pb.environment().put("TOMATO_WEB_ADDR", "127.0.0.1:" + PORT);
-            pb.environment().put("HOME", getFilesDir().getAbsolutePath());
-            pb.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
+                // APK 更新过了，或者二进制不存在 / 太小，就重新提取
+                if (lastExtractedApp != currentAppVersion || !bin.exists() || bin.length() < 1024) {
+                    copyAsset("tnd", bin);
+                    prefs.edit().putInt("extracted_app_version", currentAppVersion).apply();
+                    Log.i(TAG, "extracted fresh tnd for app v" + currentAppVersion);
+                }
 
-            Process p = pb.start();
-            proc = p;
-            updateNotification("运行中 · http://127.0.0.1:" + PORT + "/");
+                bin.setExecutable(true, false);
+                if (!bin.canExecute()) {
+                    Log.w(TAG, "file not executable: " + bin);
+                }
 
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
-            String line;
-            while ((line = r.readLine()) != null) {
-                Log.i(TAG, line);
+                File data = new File(getFilesDir(), "data");
+                if (!data.exists()) {
+                    data.mkdirs();
+                }
+                File cfg = new File(data, "config.yml");
+                if (!cfg.exists()) {
+                    copyAsset("config.yml", cfg);
+                }
+                normalizeSavePath(cfg);
+
+                ProcessBuilder pb = new ProcessBuilder(
+                        bin.getAbsolutePath(), "--server", "--data-dir", data.getAbsolutePath());
+                pb.directory(getFilesDir());
+                pb.redirectErrorStream(true);
+                pb.environment().put("TOMATO_WEB_ADDR", "127.0.0.1:" + PORT);
+                pb.environment().put("HOME", getFilesDir().getAbsolutePath());
+                pb.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
+
+                Process p = pb.start();
+                proc = p;
+                updateNotification("运行中 · http://127.0.0.1:" + PORT + "/");
+
+                BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                String line;
+                while ((line = r.readLine()) != null) {
+                    Log.i(TAG, line);
+                }
+                int code = p.waitFor();
+                Log.i(TAG, "server exited with " + code);
+                proc = null;
+                stopSelf();
+            } catch (Throwable t) {
+                Log.e(TAG, "launch failed", t);
+                updateNotification("启动失败：" + t.getMessage());
             }
-            int code = p.waitFor();
-            Log.i(TAG, "server exited with " + code);
-            proc = null;
-            stopSelf();
-        } catch (Throwable t) {
-            Log.e(TAG, "launch failed", t);
-            updateNotification("启动失败：" + t.getMessage());
         }
     }
 
