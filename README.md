@@ -30,7 +30,7 @@
 
 ## 安装
 
-1. 打开 [Releases](https://github.com/Maple2085/tomato-apk/releases/latest)，下载 `app-debug.apk`。
+1. 打开 [Releases](https://github.com/Maple2085/tomato-apk/releases/latest)，下载 `app-release.apk`。
 2. 允许「安装未知来源应用」，安装。
 3. 点桌面上的红色番茄图标。
 
@@ -51,11 +51,14 @@
 
 ## 构建
 
-不需要本地 Android SDK：推送到 `main` 后由 GitHub Actions 构建。
+不需要本地 Android SDK：推送到 `main` 后由 GitHub Actions 构建。主动更新上游下载器时，改
+`.github/workflows/build.yml` 中的 `VERSION` 和 `KERNEL_SHA256`，更新 `kernel_version.txt`，
+递增 `versionCode` / `versionName`，推送后由 Actions 自动发布 APK。
 
 - 产物：每次 run 的 Artifacts（`tomato-apk`），以及自动更新的
   [apk-latest](https://github.com/Maple2085/tomato-apk/releases/tag/apk-latest) Release。
-- 升级上游下载器版本：改 `.github/workflows/build.yml` 里的 `VERSION` 后推送即可。
+- APK 使用固定签名；签名密钥只放 GitHub Actions secrets 和本机受限目录，绝不提交到公开仓库。
+- 旧版 1.2 是临时 debug 签名；切换固定签名的首次安装要卸载旧版（会清除 App 私有配置；外部 Download 书库保留），之后版本均可覆盖安装。
 
 本地构建（可选，需要 JDK 17 + Android SDK）：
 
@@ -63,7 +66,8 @@
 # 把上游 Android arm64 包放到 assets 下
 mkdir -p app/src/main/assets
 curl -fL -o app/src/main/assets/tnd \
-  https://github.com/zhongbai2333/Tomato-Novel-Downloader/releases/download/v2.4.16/TomatoNovelDownloader-Android_arm64-v2.4.16
+  https://github.com/zhongbai2333/Tomato-Novel-Downloader/releases/download/v2.5.2/TomatoNovelDownloader-Android_arm64-v2.5.2
+echo '2.5.2' > app/src/main/assets/kernel_version.txt
 gradle assembleDebug
 ```
 
@@ -73,6 +77,7 @@ gradle assembleDebug
 app/src/main/
 ├── AndroidManifest.xml
 ├── assets/
+│   ├── kernel_version.txt  # 内置上游内核版本，用于避免重复覆盖自更新结果
 │   ├── config.yml          # 默认配置（保存路径预置为 Download 目录）
 │   └── tnd                 # 构建时下载，不入库
 ├── java/com/tomato/reader/
@@ -97,16 +102,18 @@ app/src/main/
 
 ## 更新日志
 
+### v1.3 (2026-12-12)
+
+- 修复：下载器自更新写入上游约定的 `TomatoNovelDownloader-Android_arm64` 文件名；外壳原先运行 `tnd`，重启时会重新解压旧 assets，导致内核回退。
+- 修复：只在 APK 内置的上游内核版本发生变化时替换二进制；仅更新外壳不会覆盖用户的内核自更新。
+- 改进：监视内核自更新造成的旧进程退出，并等待新进程重新启动；服务停止时尽量终止脱离的同 UID 内核进程。
+- 升级内置下载器：2.5.0 → 2.5.2，构建时校验上游 SHA256。
+- 发布 APK 改用固定 release 签名。由于旧 1.2 是 GitHub Actions 临时 debug 签名，此次升级需卸载旧版后安装一次；后续版本可覆盖升级。卸载会清除 App 私有配置，外部 Download 书库不受影响。
+
 ### v1.2 (2026-11-29)
 
-**修复**
-- 修复：自更新后重启应用不生效的 bug。原因是 assets 只在首次启动时检查，自更新覆盖的新内核被忽略。现改为按 APK versionCode 比对，versionCode 变化时强制重提取。
-- 改进：启停逻辑加入同步锁，防止启动中重复点开或快速停止导致的问题。
-
-**变更**
-- 升级下载器版本：2.4.16 → 2.5.0（修复后台冻结、缓存占用等问题）
-- 启动提示改进：点开时立即显示「正在启动…」，而非白屏后弹错误
-- 停止服务改进：菜单「停止」点击后禁用并等待，不会被重复触发
+- 修复：APK 更新时重新提取 assets 内核（但未解决上游自更新使用标准文件名的问题）。
+- 改进：启停锁、启动提示、超时信息。
 
 ### v1.1 (2026-11-10)
 

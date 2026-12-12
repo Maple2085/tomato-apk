@@ -20,15 +20,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Fetch Android arm64 binary
+      - name: Fetch and verify Android arm64 binary
+        env:
+          KERNEL_SHA256: d78bf76aac0e83a42f99ac914b55df84d7d50c784d32753e5a041a2abfbd4bc9
         run: |
-          VERSION=2.5.0
+          VERSION=2.5.2
           mkdir -p app/src/main/assets
           curl -fL --retry 3 --retry-delay 2 -o app/src/main/assets/tnd \
             "https://github.com/zhongbai2333/Tomato-Novel-Downloader/releases/download/v${VERSION}/TomatoNovelDownloader-Android_arm64-v${VERSION}"
+          echo "$KERNEL_SHA256  app/src/main/assets/tnd" | sha256sum -c -
+          printf '%s\n' "$VERSION" > app/src/main/assets/kernel_version.txt
           chmod +x app/src/main/assets/tnd
           ls -l app/src/main/assets/tnd
-          test -s app/src/main/assets/tnd
+
+      - name: Configure release signing
+        env:
+          KEYSTORE_B64: ${{ secrets.TND_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo 'Missing signing keystore secret'; exit 1; }
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/tomato-release.jks"
+          echo "TND_KEYSTORE_PATH=$RUNNER_TEMP/tomato-release.jks" >> "$GITHUB_ENV"
 
       - name: Bundle third-party license
         run: cp THIRD_PARTY_LICENSES.md app/src/main/assets/THIRD_PARTY_LICENSES.txt
@@ -38,14 +49,18 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build release APK
+        env:
+          TND_KEYSTORE_PASSWORD: ${{ secrets.TND_KEYSTORE_PASSWORD }}
+          TND_KEY_ALIAS: ${{ secrets.TND_KEY_ALIAS }}
+          TND_KEY_PASSWORD: ${{ secrets.TND_KEY_PASSWORD }}
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Upload APK (artifact)
         uses: actions/upload-artifact@v4
         with:
           name: tomato-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -55,4 +70,4 @@ jobs:
         run: |
           gh release view apk-latest >/dev/null 2>&1 || \
             gh release create apk-latest -t "番茄 APK（最新构建）" -n "由 GitHub Actions 自动构建，每次推送覆盖。"
-          gh release upload apk-latest app/build/outputs/apk/debug/app-debug.apk --clobber
+          gh release upload apk-latest app/build/outputs/apk/release/app-release.apk --clobber
