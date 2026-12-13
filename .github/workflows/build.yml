@@ -70,4 +70,10 @@ jobs:
         run: |
           gh release view apk-latest >/dev/null 2>&1 || \
             gh release create apk-latest -t "番茄 APK（最新构建）" -n "由 GitHub Actions 自动构建，每次推送覆盖。"
-          gh release upload apk-latest app/build/outputs/apk/release/app-release.apk --clobber
+          APK=app/build/outputs/apk/release/app-release.apk
+          # Drop stale assets (e.g. older app-debug.apk) so the release always holds one APK.
+          gh release view apk-latest --json assets --jq '.assets[].name' \
+            | grep -v '^app-release.apk$' | while read -r name; do
+                [ -n "$name" ] && gh release delete-asset apk-latest "$name" --yes || true
+              done
+          gh release upload apk-latest "$APK" --clobber
